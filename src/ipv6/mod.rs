@@ -52,18 +52,6 @@ pub trait Address:
 
     /// Returns the 16 bytes of the address in network order.
     fn octets(&self) -> [u8; 16];
-
-    /// Returns a prefix mask with the first `bits` bits set to 1 and the rest to 0.
-    fn mask_for_length(bits: u32) -> Self;
-
-    /// Returns the number of leading bits that are identical between `self` and `other`.
-    fn common_prefix_length(self, other: Self) -> u32;
-
-    /// Returns `true` if the bit at position `pos` (0 = most significant) is set.
-    ///
-    /// # Panics
-    /// Panics in debug mode if `pos >= Self::BITS`.
-    fn bit_at(self, pos: u32) -> bool;
 }
 
 use std::hash::Hash;
