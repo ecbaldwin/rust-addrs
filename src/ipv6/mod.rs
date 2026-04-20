@@ -3,22 +3,80 @@ mod prefix;
 pub use prefix::{Mask, ParseError, Prefix};
 
 /// An immutable IPv6 prefix table.
-pub type Table<T> = crate::table::Table<Prefix, T>;
+pub type Table<T> = crate::table::Table<Prefix<std::net::Ipv6Addr>, T>;
 
 /// A mutable IPv6 prefix table.
-pub type TableMut<T> = crate::table::TableMut<Prefix, T>;
+pub type TableMut<T> = crate::table::TableMut<Prefix<std::net::Ipv6Addr>, T>;
 
 /// An immutable IPv6 prefix set.
-pub type Set = crate::set::Set<Prefix>;
+pub type Set = crate::set::Set<Prefix<std::net::Ipv6Addr>>;
 
 /// A mutable IPv6 prefix set.
-pub type SetMut = crate::set::SetMut<Prefix>;
+pub type SetMut = crate::set::SetMut<Prefix<std::net::Ipv6Addr>>;
+
+/// Defines minimum requirements of an IPv6 address for this crate.
+///
+/// Mirrors [`crate::ipv4::Address`] for the 128-bit address space. The same
+/// design rationale applies: this trait formalizes the properties this crate
+/// depends on and limits its touch points on [`std::net::Ipv6Addr`].
+pub trait Address:
+    Eq
+    + Ord
+    + Clone
+    + Copy
+    + Hash
+    + std::fmt::Debug
+    + std::fmt::Display
+    + From<Self::UI>
+    + Into<Self::UI>
+//     + From<[u8; 4]>
+//     + Into<[u8; 4]>
+    + std::string::ToString
+    + std::str::FromStr
+    + std::ops::BitAnd<Output = Self>
+    + std::ops::BitOr<Output = Self>
+    + std::ops::Not<Output = Self>
+    + Sized
+    + Send
+    + Sync
+    + Unpin
+{
+    /// The underlying integer type (`u128` for IPv6).
+    type UI;
+
+    /// Number of bytes in an address.
+    const BYTES: u8 = std::mem::size_of::<Self::UI>() as u8;
+
+    /// Number of bits in an address.
+    const BITS: u8 = 8 * Self::BYTES;
+
+    /// Returns the 16 bytes of the address in network order.
+    fn octets(&self) -> [u8; 16];
+
+    /// Returns a prefix mask with the first `bits` bits set to 1 and the rest to 0.
+    fn mask_for_length(bits: u32) -> Self;
+
+    /// Returns the number of leading bits that are identical between `self` and `other`.
+    fn common_prefix_length(self, other: Self) -> u32;
+
+    /// Returns `true` if the bit at position `pos` (0 = most significant) is set.
+    ///
+    /// # Panics
+    /// Panics in debug mode if `pos >= Self::BITS`.
+    fn bit_at(self, pos: u32) -> bool;
+}
+
+use std::hash::Hash;
+
+/// implements traits for external types
+pub mod implementations;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::Ipv6Addr;
 
-    fn p(s: &str) -> Prefix {
+    fn p(s: &str) -> Prefix<Ipv6Addr> {
         s.parse().unwrap()
     }
 
@@ -93,7 +151,6 @@ mod tests {
     fn longest_match_falls_back_to_shorter() {
         let mut t = TableMut::<i32>::new();
         t.insert(p("2001:db8::/32"), 1).unwrap();
-        // No /48 entry; should match /32.
         let (pref, val) = t.longest_match(p("2001:db8:cafe::1/128")).unwrap();
         assert_eq!(pref, p("2001:db8::/32"));
         assert_eq!(val, 1);
@@ -113,7 +170,7 @@ mod tests {
         t.insert(p("2001:db8:cafe::/48"), 2).unwrap();
         t.insert(p("fc00::/7"), 3).unwrap();
 
-        let mut visited: Vec<Prefix> = Vec::new();
+        let mut visited: Vec<Prefix<Ipv6Addr>> = Vec::new();
         t.walk(|prefix, _| visited.push(prefix));
 
         assert_eq!(

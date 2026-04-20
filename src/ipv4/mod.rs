@@ -3,22 +3,99 @@ mod prefix;
 pub use prefix::{Mask, ParseError, Prefix};
 
 /// An immutable IPv4 prefix table.
-pub type Table<T> = crate::table::Table<Prefix, T>;
+pub type Table<T> = crate::table::Table<Prefix<std::net::Ipv4Addr>, T>;
 
 /// A mutable IPv4 prefix table.
-pub type TableMut<T> = crate::table::TableMut<Prefix, T>;
+pub type TableMut<T> = crate::table::TableMut<Prefix<std::net::Ipv4Addr>, T>;
 
 /// An immutable IPv4 prefix set.
-pub type Set = crate::set::Set<Prefix>;
+pub type Set = crate::set::Set<Prefix<std::net::Ipv4Addr>>;
 
 /// A mutable IPv4 prefix set.
-pub type SetMut = crate::set::SetMut<Prefix>;
+pub type SetMut = crate::set::SetMut<Prefix<std::net::Ipv4Addr>>;
+
+/// Defines minimum requirements of an ipv4 address for this crate
+///
+/// The purpose of this trait is not to replace nor even add to [`std::net::Ipv4Addr`]. It is well
+/// thought out and (nearly) complete enough for my purposes[^1]. For this reason, this crate
+/// doesn't even provide a type alias for it.
+///
+/// This trait is mostly for use within this crate to formalize its good properties on which this
+/// crate may depend. We also provide a minimal set of integration tests which are meant as a
+/// sanity check on the its behavior, not a comprehensive test suite.
+///
+/// This trait also serves to limit the touch points this crate has on that type.
+///
+/// [^1]: One minor exception is that I wish it implemented Into<[u8; 4]>. There is
+/// [`std::net::Ipv4Addr::octets`] but it is more awkward.
+pub trait Address:
+    Eq
+    + Ord
+    + Clone
+    + Copy
+    + Hash
+    + std::fmt::Debug
+    + std::fmt::Display
+    + From<Self::UI>
+    + Into<Self::UI>
+//     + From<[u8; 4]>
+//     + Into<[u8; 4]>
+    + std::string::ToString
+    + std::str::FromStr
+    + std::ops::BitAnd<Output = Self>
+    + std::ops::BitOr<Output = Self>
+    + std::ops::Not<Output = Self>
+    + Sized
+    + Send
+    + Sync
+    + Unpin
+{
+    /// the underlying integer type
+    type UI;
+
+    /// constant for the number of bytes in an address
+    const BYTES: u8 = std::mem::size_of::<Self::UI>() as u8;
+
+    /// formalize that all v4 address are 32 bits
+    const BITS: u8 = 8 * Self::BYTES;
+
+    /// returns the bytes of the address in network order
+    ///
+    /// in lieu of implementing Into<[u8; 4]>, this allows this crate to easily get at the
+    /// underlying byte array.
+    ///
+    /// # Example
+    /// ```
+    /// # use addrs::ipv4::Address;
+    /// # use std::net::Ipv4Addr;
+    /// fn check<A: Address>(address: A) {
+    ///     assert_eq!([1, 2, 3, 4], address.octets());
+    /// }
+    /// check("1.2.3.4".parse::<Ipv4Addr>().unwrap());
+    /// ```
+    fn octets(&self) -> [u8; 4];
+
+    /// Returns a prefix mask with the first `bits` bits set to 1 and the rest to 0.
+    fn mask_for_length(bits: u32) -> Self;
+
+    /// Returns the number of leading bits that are identical between `self` and `other`.
+    fn common_prefix_length(self, other: Self) -> u32;
+
+    /// Returns `true` if the bit at position `pos` (0 = most significant) is set.
+    ///
+    /// # Panics
+    /// Panics in debug mode if `pos >= Self::BITS`.
+    fn bit_at(self, pos: u32) -> bool;
+}
+
+use std::hash::Hash;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::Ipv4Addr;
 
-    fn p(s: &str) -> Prefix {
+    fn p(s: &str) -> Prefix<Ipv4Addr> {
         s.parse().unwrap()
     }
 
@@ -112,7 +189,7 @@ mod tests {
         t.insert(p("10.0.0.0/16"), 2).unwrap();
         t.insert(p("192.168.0.0/16"), 3).unwrap();
 
-        let mut visited: Vec<Prefix> = Vec::new();
+        let mut visited: Vec<Prefix<Ipv4Addr>> = Vec::new();
         t.walk(|prefix, _| visited.push(prefix));
 
         assert_eq!(
@@ -185,3 +262,6 @@ mod tests {
         assert!(t.is_valid());
     }
 }
+
+/// implements traits for external types
+pub mod implementations;
