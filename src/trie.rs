@@ -9,6 +9,16 @@ use std::cell::RefCell;
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
+// ── CountPrefixesError ───────────────────────────────────────────────────────
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CountPrefixesError {
+    #[error("length {length} exceeds maximum {max}")]
+    LengthExceedsMax { length: u32, max: u32 },
+    #[error("count overflows u64")]
+    Overflow,
+}
+
 // ── PrefixKey trait ──────────────────────────────────────────────────────────
 
 /// Result of comparing two prefix keys.
@@ -48,8 +58,40 @@ pub trait PrefixKey: Copy + Clone + PartialEq + Eq + std::fmt::Debug {
     /// Panics if length() equals the type's maximum bit width.
     fn halves(self) -> (Self, Self);
 
+    /// Maximum prefix length for this key type (32 for IPv4, 128 for IPv6).
+    const MAX_LEN: u32;
+
+    /// Returns the number of prefixes of `target_length` contained in this prefix.
+    ///
+    /// Returns `Err(LengthExceedsMax)` if `target_length > Self::MAX_LEN`.
+    /// Returns `Err(Overflow)` if the count would not fit in a `u64`.
+    /// Returns `Ok(0)` if `target_length < self.length()`.
+    fn count_prefixes(self, target_length: u32) -> Result<u64, CountPrefixesError> {
+        if target_length > Self::MAX_LEN {
+            return Err(CountPrefixesError::LengthExceedsMax {
+                length: target_length,
+                max: Self::MAX_LEN,
+            });
+        }
+        if target_length < self.length() {
+            return Ok(0);
+        }
+        let shift = target_length - self.length();
+        if shift >= 64 {
+            return Err(CountPrefixesError::Overflow);
+        }
+        Ok(1u64 << shift)
+    }
+
     /// Total number of IP addresses covered by this prefix.
-    fn num_addresses(self) -> u128;
+    fn num_addresses(self) -> u128 {
+        let shift = Self::MAX_LEN - self.length();
+        if shift >= 128 {
+            u128::MAX
+        } else {
+            1u128 << shift
+        }
+    }
 
     /// Compare two keys.
     ///

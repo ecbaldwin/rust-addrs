@@ -4,4 +4,4 @@ pub mod set;
 pub mod table;
 pub mod trie;
 
-pub use trie::{DeleteError, InsertError};
+pub use trie::{CountPrefixesError, DeleteError, InsertError};

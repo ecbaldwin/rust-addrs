@@ -100,13 +100,17 @@ impl<A: Address> Prefix<A> {
         }
     }
 
+    /// Returns the number of prefixes of `target_length` contained in this prefix.
+    ///
+    /// Returns `Err(LengthExceedsMax)` if `target_length > 128`.
+    /// Returns `Err(Overflow)` if the count would not fit in a `u64`.
+    pub fn count_prefixes(self, target_length: u32) -> Result<u64, crate::CountPrefixesError> {
+        PrefixKey::count_prefixes(self, target_length)
+    }
+
+    /// Total number of IP addresses covered by this prefix.
     pub fn num_addresses(self) -> u128 {
-        let shift = A::BITS as u32 - self.length;
-        if shift >= 128 {
-            u128::MAX
-        } else {
-            1u128 << shift
-        }
+        PrefixKey::num_addresses(self)
     }
 }
 
@@ -146,10 +150,9 @@ impl<A: Address> fmt::Display for Prefix<A> {
 
 // ── PrefixKey impl ────────────────────────────────────────────────────────────
 
-impl<A: Address> PrefixKey for Prefix<A>
-where
-    <A as std::str::FromStr>::Err: std::fmt::Display,
-{
+impl<A: Address> PrefixKey for Prefix<A> {
+    const MAX_LEN: u32 = A::BITS as u32;
+
     fn length(self) -> u32 {
         self.length
     }
@@ -175,15 +178,6 @@ where
             length: next_len,
         };
         (left, right)
-    }
-
-    fn num_addresses(self) -> u128 {
-        let shift = A::BITS as u32 - self.length;
-        if shift >= 128 {
-            u128::MAX
-        } else {
-            1u128 << shift
-        }
     }
 
     fn contains_key(shorter: Self, longer: Self) -> (bool, bool, u32, usize) {

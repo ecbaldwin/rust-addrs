@@ -100,13 +100,17 @@ impl<A: Address> Prefix<A> {
         }
     }
 
+    /// Returns the number of prefixes of `target_length` contained in this prefix.
+    ///
+    /// Returns `Err(LengthExceedsMax)` if `target_length > 32`.
+    /// Returns `Err(Overflow)` if the count would not fit in a `u64`.
+    pub fn count_prefixes(self, target_length: u32) -> Result<u64, crate::CountPrefixesError> {
+        PrefixKey::count_prefixes(self, target_length)
+    }
+
+    /// Total number of IP addresses covered by this prefix.
     pub fn num_addresses(self) -> u128 {
-        let shift = A::BITS as u32 - self.length;
-        if shift >= 128 {
-            u128::MAX
-        } else {
-            1u128 << shift
-        }
+        PrefixKey::num_addresses(self)
     }
 }
 
@@ -146,10 +150,9 @@ impl<A: Address> fmt::Display for Prefix<A> {
 
 // ── PrefixKey impl ────────────────────────────────────────────────────────────
 
-impl<A: Address> PrefixKey for Prefix<A>
-where
-    <A as std::str::FromStr>::Err: std::fmt::Display,
-{
+impl<A: Address> PrefixKey for Prefix<A> {
+    const MAX_LEN: u32 = A::BITS as u32;
+
     fn length(self) -> u32 {
         self.length
     }
@@ -175,15 +178,6 @@ where
             length: next_len,
         };
         (left, right)
-    }
-
-    fn num_addresses(self) -> u128 {
-        let shift = A::BITS as u32 - self.length;
-        if shift >= 128 {
-            u128::MAX
-        } else {
-            1u128 << shift
-        }
     }
 
     fn contains_key(shorter: Self, longer: Self) -> (bool, bool, u32, usize) {
@@ -270,5 +264,47 @@ mod tests {
     fn truncate() {
         let pf = p("10.255.0.0/16");
         assert_eq!(pf.truncate(8), p("10.0.0.0/8"));
+    }
+
+    #[test]
+    fn count_prefixes_bad_length() {
+        let err = p("203.0.113.0/24").count_prefixes(33).unwrap_err();
+        assert_eq!(
+            err,
+            crate::CountPrefixesError::LengthExceedsMax {
+                length: 33,
+                max: 32
+            }
+        );
+    }
+
+    #[test]
+    fn count_prefixes_same_length() {
+        assert_eq!(p("203.0.113.0/24").count_prefixes(24), Ok(1));
+    }
+
+    #[test]
+    fn count_prefixes_shorter_than_prefix() {
+        assert_eq!(p("203.0.113.0/24").count_prefixes(23), Ok(0));
+    }
+
+    #[test]
+    fn count_prefixes_30() {
+        assert_eq!(p("203.0.113.0/24").count_prefixes(30), Ok(0x40));
+    }
+
+    #[test]
+    fn count_prefixes_26() {
+        assert_eq!(p("203.0.113.0/24").count_prefixes(26), Ok(4));
+    }
+
+    #[test]
+    fn num_addresses_slash_zero() {
+        assert_eq!(p("0.0.0.0/0").num_addresses(), 1u128 << 32);
+    }
+
+    #[test]
+    fn num_addresses_slash_24() {
+        assert_eq!(p("10.0.0.0/24").num_addresses(), 256);
     }
 }

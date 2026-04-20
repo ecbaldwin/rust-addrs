@@ -93,6 +93,7 @@ use std::hash::Hash;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CountPrefixesError;
     use std::net::Ipv4Addr;
 
     fn p(s: &str) -> Prefix<Ipv4Addr> {
@@ -260,6 +261,82 @@ mod tests {
         assert_eq!(t.get(p("10.0.0.0/8")), Some(10));
         assert_eq!(t.get(p("192.168.0.0/16")), Some(20));
         assert!(t.is_valid());
+    }
+
+    fn set_from(prefixes: &[&str]) -> Set {
+        let mut s = SetMut::new();
+        for &p in prefixes {
+            s.insert_prefix(p.parse().unwrap());
+        }
+        s.set()
+    }
+
+    #[test]
+    fn set_count_prefixes_empty() {
+        let s = SetMut::new().set();
+        assert_eq!(s.count_prefixes(32), Ok(0));
+    }
+
+    #[test]
+    fn set_count_prefixes_bad_length() {
+        let s = set_from(&["203.0.0.0/8"]);
+        assert_eq!(
+            s.count_prefixes(33).unwrap_err(),
+            CountPrefixesError::LengthExceedsMax {
+                length: 33,
+                max: 32
+            }
+        );
+    }
+
+    #[test]
+    fn set_count_prefixes_single_prefix() {
+        let s = set_from(&["203.0.0.0/8"]);
+        assert_eq!(s.count_prefixes(16), Ok(256));
+    }
+
+    // Equivalent to TestSetNumPrefixesStairs from the Go implementation.
+    #[test]
+    fn set_count_prefixes_stairs() {
+        let s = set_from(&[
+            "10.0.0.0/8",
+            "11.0.0.0/9",
+            "11.128.0.0/10",
+            "11.192.0.0/11",
+            "11.224.0.0/12",
+            "11.240.0.0/13",
+            "11.248.0.0/14",
+            "11.252.0.0/15",
+            "11.254.0.0/16",
+            "11.255.0.0/17",
+            "11.255.128.0/18",
+            "11.255.192.0/19",
+            "11.255.224.0/20",
+            "11.255.240.0/21",
+            "11.255.248.0/22",
+        ]);
+        let cases: &[(u32, u64)] = &[
+            (8, 0x00001),
+            (9, 0x00003),
+            (10, 0x00007),
+            (11, 0x0000f),
+            (12, 0x0001f),
+            (13, 0x0003f),
+            (14, 0x0007f),
+            (15, 0x000ff),
+            (16, 0x001ff),
+            (17, 0x003ff),
+            (18, 0x007ff),
+            (19, 0x00fff),
+            (20, 0x01fff),
+            (21, 0x03fff),
+            (22, 0x07fff),
+            (23, 0x0fffe),
+            (24, 0x1fffc),
+        ];
+        for &(length, expected) in cases {
+            assert_eq!(s.count_prefixes(length), Ok(expected), "length={length}");
+        }
     }
 }
 

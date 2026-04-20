@@ -87,17 +87,43 @@ impl<K: PrefixKey> SetMut<K> {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.num_prefixes() == 0
-    }
-
-    /// Number of stored prefixes.
-    pub fn num_prefixes(&self) -> u32 {
-        self.root.map_or(0, |i| self.borrow().get(i).size)
+        self.root.map_or(0, |i| self.borrow().get(i).size) == 0
     }
 
     /// Total number of IP addresses covered.
     pub fn num_addresses(&self) -> u128 {
         self.borrow().set_num_addresses(self.root)
+    }
+
+    /// Number of prefixes of `target_length` covered by this set.
+    ///
+    /// Returns `Err(LengthExceedsMax)` if `target_length > K::MAX_LEN`.
+    /// Returns `Err(Overflow)` if the total count would not fit in a `u64`.
+    pub fn count_prefixes(&self, target_length: u32) -> Result<u64, crate::CountPrefixesError> {
+        if target_length > K::MAX_LEN {
+            return Err(crate::CountPrefixesError::LengthExceedsMax {
+                length: target_length,
+                max: K::MAX_LEN,
+            });
+        }
+        let mut count = 0u64;
+        let mut overflow = false;
+        self.walk_prefixes(|key| {
+            match key.count_prefixes(target_length) {
+                Ok(n) => match count.checked_add(n) {
+                    Some(new) => count = new,
+                    None => overflow = true,
+                },
+                Err(crate::CountPrefixesError::Overflow) => overflow = true,
+                Err(_) => {}
+            }
+            !overflow
+        });
+        if overflow {
+            Err(crate::CountPrefixesError::Overflow)
+        } else {
+            Ok(count)
+        }
     }
 
     /// Returns true if this prefix is entirely covered by some prefix in the set.
@@ -200,17 +226,43 @@ impl<K: PrefixKey> Set<K> {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.num_prefixes() == 0
-    }
-
-    /// Number of stored prefixes.
-    pub fn num_prefixes(&self) -> u32 {
-        self.root.map_or(0, |i| self.borrow().get(i).size)
+        self.root.map_or(0, |i| self.borrow().get(i).size) == 0
     }
 
     /// Total number of IP addresses covered.
     pub fn num_addresses(&self) -> u128 {
         self.borrow().set_num_addresses(self.root)
+    }
+
+    /// Number of prefixes of `target_length` covered by this set.
+    ///
+    /// Returns `Err(LengthExceedsMax)` if `target_length > K::MAX_LEN`.
+    /// Returns `Err(Overflow)` if the total count would not fit in a `u64`.
+    pub fn count_prefixes(&self, target_length: u32) -> Result<u64, crate::CountPrefixesError> {
+        if target_length > K::MAX_LEN {
+            return Err(crate::CountPrefixesError::LengthExceedsMax {
+                length: target_length,
+                max: K::MAX_LEN,
+            });
+        }
+        let mut count = 0u64;
+        let mut overflow = false;
+        self.walk_prefixes(|key| {
+            match key.count_prefixes(target_length) {
+                Ok(n) => match count.checked_add(n) {
+                    Some(new) => count = new,
+                    None => overflow = true,
+                },
+                Err(crate::CountPrefixesError::Overflow) => overflow = true,
+                Err(_) => {}
+            }
+            !overflow
+        });
+        if overflow {
+            Err(crate::CountPrefixesError::Overflow)
+        } else {
+            Ok(count)
+        }
     }
 
     /// Returns true if this prefix is entirely covered by some prefix in the set.
