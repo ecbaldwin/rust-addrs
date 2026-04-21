@@ -1,6 +1,6 @@
 mod prefix;
 
-pub use prefix::{Mask, ParseError, Prefix};
+pub use prefix::{ParseError, Prefix};
 
 /// An immutable IPv4 prefix table.
 pub type Table<T> = crate::table::Table<Prefix<std::net::Ipv4Addr>, T>;
