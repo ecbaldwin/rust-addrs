@@ -36,8 +36,8 @@ pub trait Address:
     + Hash
     + std::fmt::Debug
     + std::fmt::Display
-    + From<Self::UI>
-    + Into<Self::UI>
+    + From<u32>
+    + Into<u32>
 //     + From<[u8; 4]>
 //     + Into<[u8; 4]>
     + std::string::ToString
@@ -50,14 +50,8 @@ pub trait Address:
     + Sync
     + Unpin
 {
-    /// the underlying integer type
-    type UI;
-
-    /// constant for the number of bytes in an address
-    const BYTES: u8 = std::mem::size_of::<Self::UI>() as u8;
-
-    /// formalize that all v4 address are 32 bits
-    const BITS: u8 = 8 * Self::BYTES;
+    /// number of bits in an address
+    const BITS: u8;
 
     /// returns the bytes of the address in network order
     ///

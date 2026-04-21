@@ -1,31 +1,22 @@
-#![allow(private_bounds)]
-
 use std::fmt;
 use std::marker::PhantomData;
 
 use crate::ipv6::Address;
 use crate::trie::PrefixKey;
 
-trait AddressOps: Address {
-    fn mask_for_length(bits: u32) -> Self;
-    fn common_prefix_length(self, other: Self) -> u32;
-    fn bit_at(self, pos: u32) -> bool;
+fn mask_for_length<A: Address>(bits: u32) -> A {
+    A::from(if bits == 0 { 0u128 } else { u128::MAX << (128 - bits) })
 }
 
-impl AddressOps for std::net::Ipv6Addr {
-    fn mask_for_length(bits: u32) -> Self {
-        let ui = if bits == 0 { 0 } else { u128::MAX << (128 - bits) };
-        Self::from(ui)
-    }
+fn common_prefix_length<A: Address>(a: A, b: A) -> u32 {
+    let (a, b): (u128, u128) = (a.into(), b.into());
+    (a ^ b).leading_zeros()
+}
 
-    fn common_prefix_length(self, other: Self) -> u32 {
-        (u128::from(self) ^ u128::from(other)).leading_zeros()
-    }
-
-    fn bit_at(self, pos: u32) -> bool {
-        debug_assert!(pos < 128);
-        u128::from(self) & (1u128 << (127 - pos)) != 0
-    }
+fn bit_at<A: Address>(addr: A, pos: u32) -> bool {
+    debug_assert!(pos < 128);
+    let addr: u128 = addr.into();
+    addr & (1u128 << (127 - pos)) != 0
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -69,9 +60,9 @@ impl<A: Address> Mask<A> {
     }
 }
 
-impl<A: Address + AddressOps> fmt::Display for Mask<A> {
+impl<A: Address> fmt::Display for Mask<A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", A::mask_for_length(self.length))
+        write!(f, "{}", mask_for_length::<A>(self.length))
     }
 }
 
@@ -82,16 +73,16 @@ pub struct Prefix<A: Address> {
     pub(crate) length: u32,
 }
 
-impl<A: Address + AddressOps> Default for Prefix<A> {
+impl<A: Address> Default for Prefix<A> {
     fn default() -> Self {
         Prefix {
-            addr: A::mask_for_length(0),
+            addr: mask_for_length(0),
             length: 0,
         }
     }
 }
 
-impl<A: Address + AddressOps> Prefix<A> {
+impl<A: Address> Prefix<A> {
     pub fn from_address_length(addr: A, length: u32) -> Result<Self, ParseError> {
         if length > A::BITS as u32 {
             return Err(ParseError::PrefixLengthExceeds(length));
@@ -112,14 +103,14 @@ impl<A: Address + AddressOps> Prefix<A> {
 
     pub fn network(self) -> Prefix<A> {
         Prefix {
-            addr: self.addr & A::mask_for_length(self.length),
+            addr: self.addr & mask_for_length(self.length),
             length: self.length,
         }
     }
 
     pub fn broadcast(self) -> Prefix<A> {
         Prefix {
-            addr: self.addr | !A::mask_for_length(self.length),
+            addr: self.addr | !mask_for_length::<A>(self.length),
             length: self.length,
         }
     }
@@ -138,7 +129,7 @@ impl<A: Address + AddressOps> Prefix<A> {
     }
 }
 
-impl<A: Address + AddressOps> TryFrom<(A, u32)> for Prefix<A> {
+impl<A: Address> TryFrom<(A, u32)> for Prefix<A> {
     type Error = ParseError;
 
     fn try_from((addr, length): (A, u32)) -> Result<Self, ParseError> {
@@ -146,7 +137,7 @@ impl<A: Address + AddressOps> TryFrom<(A, u32)> for Prefix<A> {
     }
 }
 
-impl<A: Address + AddressOps> std::str::FromStr for Prefix<A>
+impl<A: Address> std::str::FromStr for Prefix<A>
 where
     <A as std::str::FromStr>::Err: std::fmt::Display,
 {
@@ -166,7 +157,7 @@ where
     }
 }
 
-impl<A: Address + AddressOps> fmt::Display for Prefix<A> {
+impl<A: Address> fmt::Display for Prefix<A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.addr, self.length)
     }
@@ -174,7 +165,7 @@ impl<A: Address + AddressOps> fmt::Display for Prefix<A> {
 
 // ── PrefixKey impl ────────────────────────────────────────────────────────────
 
-impl<A: Address + AddressOps> PrefixKey for Prefix<A> {
+impl<A: Address> PrefixKey for Prefix<A> {
     const MAX_LEN: u32 = A::BITS as u32;
 
     fn length(self) -> u32 {
@@ -183,7 +174,7 @@ impl<A: Address + AddressOps> PrefixKey for Prefix<A> {
 
     fn truncate(self, bits: u32) -> Self {
         Prefix {
-            addr: self.addr & A::mask_for_length(bits),
+            addr: self.addr & mask_for_length(bits),
             length: bits,
         }
     }
@@ -196,7 +187,7 @@ impl<A: Address + AddressOps> PrefixKey for Prefix<A> {
             length: next_len,
         };
         // single bit at position self.length (0-indexed from MSB)
-        let bit = A::mask_for_length(self.length + 1) & !A::mask_for_length(self.length);
+        let bit = mask_for_length::<A>(self.length + 1) & !mask_for_length::<A>(self.length);
         let right = Prefix {
             addr: self.addr | bit,
             length: next_len,
@@ -206,15 +197,15 @@ impl<A: Address + AddressOps> PrefixKey for Prefix<A> {
 
     fn contains_key(shorter: Self, longer: Self) -> (bool, bool, u32, usize) {
         debug_assert!(shorter.length <= longer.length);
-        let mask = A::mask_for_length(shorter.length);
+        let mask = mask_for_length(shorter.length);
         let matches = shorter.addr & mask == longer.addr & mask;
         let (common, exact) = if matches {
             (shorter.length, shorter.length == longer.length)
         } else {
-            (shorter.addr.common_prefix_length(longer.addr), false)
+            (common_prefix_length(shorter.addr, longer.addr), false)
         };
         let child = if !exact {
-            usize::from(longer.addr.bit_at(common))
+            usize::from(bit_at(longer.addr, common))
         } else {
             0
         };

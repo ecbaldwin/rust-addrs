@@ -27,8 +27,8 @@ pub trait Address:
     + Hash
     + std::fmt::Debug
     + std::fmt::Display
-    + From<Self::UI>
-    + Into<Self::UI>
+    + From<u128>
+    + Into<u128>
 //     + From<[u8; 4]>
 //     + Into<[u8; 4]>
     + std::string::ToString
@@ -41,14 +41,8 @@ pub trait Address:
     + Sync
     + Unpin
 {
-    /// The underlying integer type (`u128` for IPv6).
-    type UI;
-
-    /// Number of bytes in an address.
-    const BYTES: u8 = std::mem::size_of::<Self::UI>() as u8;
-
     /// Number of bits in an address.
-    const BITS: u8 = 8 * Self::BYTES;
+    const BITS: u8;
 
     /// Returns the 16 bytes of the address in network order.
     fn octets(&self) -> [u8; 16];
