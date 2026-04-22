@@ -1,11 +1,14 @@
 use std::fmt;
-use std::marker::PhantomData;
 
 use crate::ipv6::Address;
 use crate::trie::PrefixKey;
 
 fn mask_for_length<A: Address>(bits: u32) -> A {
-    A::from(if bits == 0 { 0u128 } else { u128::MAX << (128 - bits) })
+    A::from(if bits == 0 {
+        0u128
+    } else {
+        u128::MAX << (128 - bits)
+    })
 }
 
 fn common_prefix_length<A: Address>(a: A, b: A) -> u32 {
@@ -23,8 +26,6 @@ fn bit_at<A: Address>(addr: A, pos: u32) -> bool {
 pub enum ParseError {
     #[error("address parse error: {0}")]
     Address(String),
-    #[error("mask length {0} exceeds maximum")]
-    MaskLengthExceeds(u32),
     #[error("prefix length {0} exceeds maximum")]
     PrefixLengthExceeds(u32),
     #[error("invalid prefix: {0}")]
@@ -34,35 +35,6 @@ pub enum ParseError {
 impl From<std::net::AddrParseError> for ParseError {
     fn from(e: std::net::AddrParseError) -> Self {
         ParseError::Address(e.to_string())
-    }
-}
-
-/// An IPv6 prefix mask.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct Mask<A: Address> {
-    length: u32,
-    _phantom: PhantomData<fn(A) -> A>,
-}
-
-impl<A: Address> Mask<A> {
-    pub fn from_length(length: u32) -> Result<Self, ParseError> {
-        if length > A::BITS as u32 {
-            return Err(ParseError::MaskLengthExceeds(length));
-        }
-        Ok(Mask {
-            length,
-            _phantom: PhantomData,
-        })
-    }
-
-    pub fn length(self) -> u32 {
-        self.length
-    }
-}
-
-impl<A: Address> fmt::Display for Mask<A> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", mask_for_length::<A>(self.length))
     }
 }
 
@@ -94,11 +66,8 @@ impl<A: Address> Prefix<A> {
         self.addr
     }
 
-    pub fn mask(self) -> Mask<A> {
-        Mask {
-            length: self.length,
-            _phantom: PhantomData,
-        }
+    pub fn mask(self) -> A {
+        mask_for_length(self.length)
     }
 
     pub fn network(self) -> Prefix<A> {
