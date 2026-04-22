@@ -1,18 +1,16 @@
 mod prefix;
 
-pub use prefix::{ParseError, Prefix};
-
 /// An immutable IPv6 prefix table.
-pub type Table<T> = crate::table::Table<Prefix<std::net::Ipv6Addr>, T>;
+pub type Table<T> = crate::table::Table<ipnet::Ipv6Net, T>;
 
 /// A mutable IPv6 prefix table.
-pub type TableMut<T> = crate::table::TableMut<Prefix<std::net::Ipv6Addr>, T>;
+pub type TableMut<T> = crate::table::TableMut<ipnet::Ipv6Net, T>;
 
 /// An immutable IPv6 prefix set.
-pub type Set = crate::set::Set<Prefix<std::net::Ipv6Addr>>;
+pub type Set = crate::set::Set<ipnet::Ipv6Net>;
 
 /// A mutable IPv6 prefix set.
-pub type SetMut = crate::set::SetMut<Prefix<std::net::Ipv6Addr>>;
+pub type SetMut = crate::set::SetMut<ipnet::Ipv6Net>;
 
 /// Defines minimum requirements of an IPv6 address for this crate.
 ///
@@ -29,8 +27,6 @@ pub trait Address:
     + std::fmt::Display
     + From<u128>
     + Into<u128>
-//     + From<[u8; 4]>
-//     + Into<[u8; 4]>
     + std::string::ToString
     + std::str::FromStr
     + std::ops::BitAnd<Output = Self>
@@ -50,15 +46,85 @@ pub trait Address:
 
 use std::hash::Hash;
 
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("prefix length exceeds maximum")]
+    InvalidLength,
+}
+
+/// Defines minimum requirements of an IPv6 prefix for this crate and provides implementations of
+/// new methods.
+///
+/// Mirrors [`crate::ipv4::Prefix`] for the 128-bit address space. An implementation is provided
+/// for [`ipnet::Ipv6Net`].
+pub trait Prefix:
+    Copy
+    + Clone
+    + PartialEq
+    + Eq
+    + PartialOrd
+    + Ord
+    + std::hash::Hash
+    + std::fmt::Debug
+    + std::fmt::Display
+    + std::str::FromStr
+    + Sized
+{
+    /// The type of IP address associated with this prefix.
+    type Address: Address;
+
+    /// Returns the address part of the prefix, including host bits.
+    fn address(&self) -> Self::Address;
+
+    /// Returns the prefix length.
+    fn length(&self) -> u8;
+
+    /// Returns a new prefix without checking length.
+    unsafe fn unsafe_new(ip: Self::Address, length: u8) -> Self;
+
+    /// Returns the prefix for the given address and length.
+    fn from_address_length(ip: Self::Address, length: u8) -> std::result::Result<Self, Error> {
+        if length <= Self::Address::BITS {
+            Ok(unsafe { Self::unsafe_new(ip, length) })
+        } else {
+            Err(Error::InvalidLength)
+        }
+    }
+
+    /// Returns the network mask for this prefix.
+    fn mask(&self) -> Self::Address {
+        match self.length() {
+            0 => 0u128.into(),
+            s => (u128::MAX << (Self::Address::BITS - s) as u32).into(),
+        }
+    }
+
+    /// Returns two prefixes that partition this prefix into equal halves, or `None` for a /128.
+    fn halves(&self) -> Option<(Self, Self)> {
+        let length = self.length();
+        if length < Self::Address::BITS {
+            let left: u128 = self.address().into();
+            let right = left | (0x80000000_00000000_00000000_00000000u128 >> length);
+            Some(unsafe {
+                (
+                    Self::unsafe_new(left.into(), length + 1),
+                    Self::unsafe_new(right.into(), length + 1),
+                )
+            })
+        } else {
+            None
+        }
+    }
+}
+
 /// implements traits for external types
 pub mod implementations;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv6Addr;
 
-    fn p(s: &str) -> Prefix<Ipv6Addr> {
+    fn p(s: &str) -> ipnet::Ipv6Net {
         s.parse().unwrap()
     }
 
@@ -152,7 +218,7 @@ mod tests {
         t.insert(p("2001:db8:cafe::/48"), 2).unwrap();
         t.insert(p("fc00::/7"), 3).unwrap();
 
-        let mut visited: Vec<Prefix<Ipv6Addr>> = Vec::new();
+        let mut visited: Vec<ipnet::Ipv6Net> = Vec::new();
         t.walk(|prefix, _| visited.push(prefix));
 
         assert_eq!(

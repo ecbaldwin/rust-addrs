@@ -1,5 +1,3 @@
-use std::fmt;
-
 use crate::ipv4::Address;
 use crate::trie::PrefixKey;
 
@@ -22,145 +20,43 @@ fn bit_at<A: Address>(addr: A, pos: u32) -> bool {
     addr & (1u32 << (31 - pos)) != 0
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum ParseError {
-    #[error("address parse error: {0}")]
-    Address(String),
-    #[error("prefix length {0} exceeds maximum")]
-    PrefixLengthExceeds(u32),
-    #[error("invalid prefix: {0}")]
-    InvalidPrefix(String),
-}
-
-impl From<std::net::AddrParseError> for ParseError {
-    fn from(e: std::net::AddrParseError) -> Self {
-        ParseError::Address(e.to_string())
-    }
-}
-
-/// An IPv4 prefix: address + mask length.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct Prefix<A: Address> {
-    pub(crate) addr: A,
-    pub(crate) length: u32,
-}
-
-impl<A: Address> Default for Prefix<A> {
-    fn default() -> Self {
-        Prefix {
-            addr: mask_for_length(0),
-            length: 0,
-        }
-    }
-}
-
-impl<A: Address> Prefix<A> {
-    pub fn from_address_length(addr: A, length: u32) -> Result<Self, ParseError> {
-        if length > A::BITS as u32 {
-            return Err(ParseError::PrefixLengthExceeds(length));
-        }
-        Ok(Prefix { addr, length })
-    }
-
-    pub fn address(self) -> A {
-        self.addr
-    }
-
-    pub fn mask(self) -> A {
-        mask_for_length(self.length)
-    }
-
-    /// Returns the number of prefixes of `target_length` contained in this prefix.
-    ///
-    /// Returns `Err(LengthExceedsMax)` if `target_length > 32`.
-    /// Returns `Err(Overflow)` if the count would not fit in a `u64`.
-    pub fn count_prefixes(self, target_length: u32) -> Result<u64, crate::CountPrefixesError> {
-        PrefixKey::count_prefixes(self, target_length)
-    }
-
-    /// Total number of IP addresses covered by this prefix.
-    pub fn num_addresses(self) -> u128 {
-        PrefixKey::num_addresses(self)
-    }
-}
-
-impl<A: Address> TryFrom<(A, u32)> for Prefix<A> {
-    type Error = ParseError;
-
-    fn try_from((addr, length): (A, u32)) -> Result<Self, ParseError> {
-        Prefix::from_address_length(addr, length)
-    }
-}
-
-impl<A: Address> std::str::FromStr for Prefix<A>
-where
-    <A as std::str::FromStr>::Err: std::fmt::Display,
-{
-    type Err = ParseError;
-
-    fn from_str(s: &str) -> Result<Self, ParseError> {
-        let (addr_str, len_str) = s
-            .split_once('/')
-            .ok_or_else(|| ParseError::InvalidPrefix(s.to_string()))?;
-        let addr: A = addr_str
-            .parse()
-            .map_err(|e| ParseError::Address(format!("{e}")))?;
-        let length = len_str
-            .parse::<u32>()
-            .map_err(|_| ParseError::InvalidPrefix(s.to_string()))?;
-        Prefix::from_address_length(addr, length)
-    }
-}
-
-impl<A: Address> fmt::Display for Prefix<A> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.addr, self.length)
-    }
-}
-
-// ── PrefixKey impl ────────────────────────────────────────────────────────────
-
-impl<A: Address> PrefixKey for Prefix<A> {
-    const MAX_LEN: u32 = A::BITS as u32;
+impl PrefixKey for ipnet::Ipv4Net {
+    const MAX_LEN: u32 = <std::net::Ipv4Addr as Address>::BITS as u32;
 
     fn length(self) -> u32 {
-        self.length
+        <ipnet::Ipv4Net as crate::ipv4::Prefix>::length(&self) as u32
     }
 
     fn truncate(self, bits: u32) -> Self {
-        Prefix {
-            addr: self.addr & mask_for_length(bits),
-            length: bits,
+        let mask = mask_for_length::<std::net::Ipv4Addr>(bits);
+        unsafe {
+            <ipnet::Ipv4Net as crate::ipv4::Prefix>::unsafe_new(
+                <ipnet::Ipv4Net as crate::ipv4::Prefix>::address(&self) & mask,
+                bits as u8,
+            )
         }
     }
 
     fn halves(self) -> (Self, Self) {
-        debug_assert!(self.length < A::BITS as u32, "cannot split a host prefix");
-        let next_len = self.length + 1;
-        let left = Prefix {
-            addr: self.addr,
-            length: next_len,
-        };
-        // single bit at position self.length (0-indexed from MSB)
-        let bit = mask_for_length::<A>(self.length + 1) & !mask_for_length::<A>(self.length);
-        let right = Prefix {
-            addr: self.addr | bit,
-            length: next_len,
-        };
-        (left, right)
+        <ipnet::Ipv4Net as crate::ipv4::Prefix>::halves(&self)
+            .expect("cannot split a host prefix")
     }
 
     fn contains_key(shorter: Self, longer: Self) -> (bool, bool, u32, usize) {
-        debug_assert!(shorter.length <= longer.length);
-        let mask = mask_for_length(shorter.length);
-        let matches = shorter.addr & mask == longer.addr & mask;
+        let shorter_len = <ipnet::Ipv4Net as crate::ipv4::Prefix>::length(&shorter) as u32;
+        let longer_len = <ipnet::Ipv4Net as crate::ipv4::Prefix>::length(&longer) as u32;
+        debug_assert!(shorter_len <= longer_len);
+        let shorter_addr = <ipnet::Ipv4Net as crate::ipv4::Prefix>::address(&shorter);
+        let longer_addr = <ipnet::Ipv4Net as crate::ipv4::Prefix>::address(&longer);
+        let mask = mask_for_length::<std::net::Ipv4Addr>(shorter_len);
+        let matches = shorter_addr & mask == longer_addr & mask;
         let (common, exact) = if matches {
-            (shorter.length, shorter.length == longer.length)
+            (shorter_len, shorter_len == longer_len)
         } else {
-            (common_prefix_length(shorter.addr, longer.addr), false)
+            (common_prefix_length(shorter_addr, longer_addr), false)
         };
         let child = if !exact {
-            usize::from(bit_at(longer.addr, common))
+            usize::from(bit_at(longer_addr, common))
         } else {
             0
         };
@@ -170,27 +66,28 @@ impl<A: Address> PrefixKey for Prefix<A> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::trie::{CompareResult, PrefixKey};
     use std::net::Ipv4Addr;
 
-    fn p(s: &str) -> Prefix<Ipv4Addr> {
+    type P = ipnet::Ipv4Net;
+
+    fn p(s: &str) -> P {
         s.parse().unwrap()
     }
 
     #[test]
     fn prefix_round_trip() {
-        let pf: Prefix<Ipv4Addr> = "192.168.1.0/24".parse().unwrap();
+        let pf: P = "192.168.1.0/24".parse().unwrap();
         assert_eq!(pf.to_string(), "192.168.1.0/24");
-        assert_eq!(pf.length, 24);
+        assert_eq!(pf.prefix_len(), 24);
     }
 
     #[test]
-    fn prefix_try_from() {
+    fn prefix_from_address_length() {
         let addr = Ipv4Addr::new(10, 0, 0, 0);
-        let pf = Prefix::try_from((addr, 8)).unwrap();
+        let pf = <P as crate::ipv4::Prefix>::from_address_length(addr, 8).unwrap();
         assert_eq!(pf, p("10.0.0.0/8"));
-        assert!(Prefix::try_from((addr, 33)).is_err());
+        assert!(<P as crate::ipv4::Prefix>::from_address_length(addr, 33).is_err());
     }
 
     #[test]
@@ -207,7 +104,7 @@ mod tests {
     fn contains_key_basic() {
         let net = p("10.0.0.0/8");
         let host = p("10.1.2.3/32");
-        let (matches, exact, common, _) = Prefix::contains_key(net, host);
+        let (matches, exact, common, _) = P::contains_key(net, host);
         assert!(matches);
         assert!(!exact);
         assert_eq!(common, 8);
@@ -216,7 +113,7 @@ mod tests {
     #[test]
     fn contains_key_exact() {
         let pf = p("10.0.0.0/8");
-        let (matches, exact, common, _) = Prefix::contains_key(pf, pf);
+        let (matches, exact, common, _) = P::contains_key(pf, pf);
         assert!(matches);
         assert!(exact);
         assert_eq!(common, 8);
@@ -226,7 +123,7 @@ mod tests {
     fn compare_disjoint() {
         let a = p("10.0.0.0/8");
         let b = p("192.168.0.0/16");
-        let (result, _, _, _) = Prefix::compare_keys(a, b);
+        let (result, _, _, _) = P::compare_keys(a, b);
         assert_eq!(result, CompareResult::Disjoint);
     }
 

@@ -1,5 +1,3 @@
-use std::fmt;
-
 use crate::ipv6::Address;
 use crate::trie::PrefixKey;
 
@@ -22,145 +20,43 @@ fn bit_at<A: Address>(addr: A, pos: u32) -> bool {
     addr & (1u128 << (127 - pos)) != 0
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum ParseError {
-    #[error("address parse error: {0}")]
-    Address(String),
-    #[error("prefix length {0} exceeds maximum")]
-    PrefixLengthExceeds(u32),
-    #[error("invalid prefix: {0}")]
-    InvalidPrefix(String),
-}
-
-impl From<std::net::AddrParseError> for ParseError {
-    fn from(e: std::net::AddrParseError) -> Self {
-        ParseError::Address(e.to_string())
-    }
-}
-
-/// An IPv6 prefix: address + mask length.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct Prefix<A: Address> {
-    pub(crate) addr: A,
-    pub(crate) length: u32,
-}
-
-impl<A: Address> Default for Prefix<A> {
-    fn default() -> Self {
-        Prefix {
-            addr: mask_for_length(0),
-            length: 0,
-        }
-    }
-}
-
-impl<A: Address> Prefix<A> {
-    pub fn from_address_length(addr: A, length: u32) -> Result<Self, ParseError> {
-        if length > A::BITS as u32 {
-            return Err(ParseError::PrefixLengthExceeds(length));
-        }
-        Ok(Prefix { addr, length })
-    }
-
-    pub fn address(self) -> A {
-        self.addr
-    }
-
-    pub fn mask(self) -> A {
-        mask_for_length(self.length)
-    }
-
-    /// Returns the number of prefixes of `target_length` contained in this prefix.
-    ///
-    /// Returns `Err(LengthExceedsMax)` if `target_length > 128`.
-    /// Returns `Err(Overflow)` if the count would not fit in a `u64`.
-    pub fn count_prefixes(self, target_length: u32) -> Result<u64, crate::CountPrefixesError> {
-        PrefixKey::count_prefixes(self, target_length)
-    }
-
-    /// Total number of IP addresses covered by this prefix.
-    pub fn num_addresses(self) -> u128 {
-        PrefixKey::num_addresses(self)
-    }
-}
-
-impl<A: Address> TryFrom<(A, u32)> for Prefix<A> {
-    type Error = ParseError;
-
-    fn try_from((addr, length): (A, u32)) -> Result<Self, ParseError> {
-        Prefix::from_address_length(addr, length)
-    }
-}
-
-impl<A: Address> std::str::FromStr for Prefix<A>
-where
-    <A as std::str::FromStr>::Err: std::fmt::Display,
-{
-    type Err = ParseError;
-
-    fn from_str(s: &str) -> Result<Self, ParseError> {
-        let (addr_str, len_str) = s
-            .split_once('/')
-            .ok_or_else(|| ParseError::InvalidPrefix(s.to_string()))?;
-        let addr: A = addr_str
-            .parse()
-            .map_err(|e| ParseError::Address(format!("{e}")))?;
-        let length = len_str
-            .parse::<u32>()
-            .map_err(|_| ParseError::InvalidPrefix(s.to_string()))?;
-        Prefix::from_address_length(addr, length)
-    }
-}
-
-impl<A: Address> fmt::Display for Prefix<A> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.addr, self.length)
-    }
-}
-
-// ── PrefixKey impl ────────────────────────────────────────────────────────────
-
-impl<A: Address> PrefixKey for Prefix<A> {
-    const MAX_LEN: u32 = A::BITS as u32;
+impl PrefixKey for ipnet::Ipv6Net {
+    const MAX_LEN: u32 = <std::net::Ipv6Addr as Address>::BITS as u32;
 
     fn length(self) -> u32 {
-        self.length
+        <ipnet::Ipv6Net as crate::ipv6::Prefix>::length(&self) as u32
     }
 
     fn truncate(self, bits: u32) -> Self {
-        Prefix {
-            addr: self.addr & mask_for_length(bits),
-            length: bits,
+        let mask = mask_for_length::<std::net::Ipv6Addr>(bits);
+        unsafe {
+            <ipnet::Ipv6Net as crate::ipv6::Prefix>::unsafe_new(
+                <ipnet::Ipv6Net as crate::ipv6::Prefix>::address(&self) & mask,
+                bits as u8,
+            )
         }
     }
 
     fn halves(self) -> (Self, Self) {
-        debug_assert!(self.length < A::BITS as u32, "cannot split a host prefix");
-        let next_len = self.length + 1;
-        let left = Prefix {
-            addr: self.addr,
-            length: next_len,
-        };
-        // single bit at position self.length (0-indexed from MSB)
-        let bit = mask_for_length::<A>(self.length + 1) & !mask_for_length::<A>(self.length);
-        let right = Prefix {
-            addr: self.addr | bit,
-            length: next_len,
-        };
-        (left, right)
+        <ipnet::Ipv6Net as crate::ipv6::Prefix>::halves(&self)
+            .expect("cannot split a host prefix")
     }
 
     fn contains_key(shorter: Self, longer: Self) -> (bool, bool, u32, usize) {
-        debug_assert!(shorter.length <= longer.length);
-        let mask = mask_for_length(shorter.length);
-        let matches = shorter.addr & mask == longer.addr & mask;
+        let shorter_len = <ipnet::Ipv6Net as crate::ipv6::Prefix>::length(&shorter) as u32;
+        let longer_len = <ipnet::Ipv6Net as crate::ipv6::Prefix>::length(&longer) as u32;
+        debug_assert!(shorter_len <= longer_len);
+        let shorter_addr = <ipnet::Ipv6Net as crate::ipv6::Prefix>::address(&shorter);
+        let longer_addr = <ipnet::Ipv6Net as crate::ipv6::Prefix>::address(&longer);
+        let mask = mask_for_length::<std::net::Ipv6Addr>(shorter_len);
+        let matches = shorter_addr & mask == longer_addr & mask;
         let (common, exact) = if matches {
-            (shorter.length, shorter.length == longer.length)
+            (shorter_len, shorter_len == longer_len)
         } else {
-            (common_prefix_length(shorter.addr, longer.addr), false)
+            (common_prefix_length(shorter_addr, longer_addr), false)
         };
         let child = if !exact {
-            usize::from(bit_at(longer.addr, common))
+            usize::from(bit_at(longer_addr, common))
         } else {
             0
         };
@@ -170,27 +66,28 @@ impl<A: Address> PrefixKey for Prefix<A> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::trie::{CompareResult, PrefixKey};
     use std::net::Ipv6Addr;
 
-    fn p(s: &str) -> Prefix<Ipv6Addr> {
+    type P = ipnet::Ipv6Net;
+
+    fn p(s: &str) -> P {
         s.parse().unwrap()
     }
 
     #[test]
     fn prefix_round_trip() {
-        let pf: Prefix<Ipv6Addr> = "2001:db8::/32".parse().unwrap();
-        assert_eq!(pf.length, 32);
+        let pf: P = "2001:db8::/32".parse().unwrap();
+        assert_eq!(pf.prefix_len(), 32);
         assert_eq!(pf.to_string(), "2001:db8::/32");
     }
 
     #[test]
-    fn prefix_try_from() {
+    fn prefix_from_address_length() {
         let addr: Ipv6Addr = "2001:db8::".parse().unwrap();
-        let pf = Prefix::try_from((addr, 32)).unwrap();
+        let pf = <P as crate::ipv6::Prefix>::from_address_length(addr, 32).unwrap();
         assert_eq!(pf, p("2001:db8::/32"));
-        assert!(Prefix::try_from((addr, 129)).is_err());
+        assert!(<P as crate::ipv6::Prefix>::from_address_length(addr, 129).is_err());
     }
 
     #[test]
@@ -207,7 +104,7 @@ mod tests {
     fn contains_key_basic() {
         let net = p("2001:db8::/32");
         let host = p("2001:db8::1/128");
-        let (matches, exact, common, _) = Prefix::contains_key(net, host);
+        let (matches, exact, common, _) = P::contains_key(net, host);
         assert!(matches);
         assert!(!exact);
         assert_eq!(common, 32);
@@ -216,7 +113,7 @@ mod tests {
     #[test]
     fn contains_key_exact() {
         let pf = p("2001:db8::/32");
-        let (matches, exact, common, _) = Prefix::contains_key(pf, pf);
+        let (matches, exact, common, _) = P::contains_key(pf, pf);
         assert!(matches);
         assert!(exact);
         assert_eq!(common, 32);
@@ -226,7 +123,7 @@ mod tests {
     fn compare_disjoint() {
         let a = p("2001:db8::/32");
         let b = p("fc00::/7");
-        let (result, _, _, _) = Prefix::compare_keys(a, b);
+        let (result, _, _, _) = P::compare_keys(a, b);
         assert_eq!(result, CompareResult::Disjoint);
     }
 
@@ -234,5 +131,42 @@ mod tests {
     fn truncate() {
         let pf = p("2001:db8:cafe::1/128");
         assert_eq!(pf.truncate(32), p("2001:db8::/32"));
+    }
+
+    #[test]
+    fn count_prefixes_bad_length() {
+        let err = p("2001:db8::/32").count_prefixes(129).unwrap_err();
+        assert_eq!(
+            err,
+            crate::CountPrefixesError::LengthExceedsMax {
+                length: 129,
+                max: 128
+            }
+        );
+    }
+
+    #[test]
+    fn count_prefixes_same_length() {
+        assert_eq!(p("2001:db8::/32").count_prefixes(32), Ok(1));
+    }
+
+    #[test]
+    fn count_prefixes_shorter_than_prefix() {
+        assert_eq!(p("2001:db8::/32").count_prefixes(31), Ok(0));
+    }
+
+    #[test]
+    fn count_prefixes_48() {
+        assert_eq!(p("2001:db8::/32").count_prefixes(48), Ok(0x10000));
+    }
+
+    #[test]
+    fn num_addresses_slash_zero() {
+        assert_eq!(p("::/0").num_addresses(), u128::MAX);
+    }
+
+    #[test]
+    fn num_addresses_slash_32() {
+        assert_eq!(p("2001:db8::/32").num_addresses(), 1u128 << 96);
     }
 }

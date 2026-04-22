@@ -8,4 +8,5 @@ name = "addrs"
 path = "src/lib.rs"
 
 [dependencies]
+ipnet = "2"
 thiserror = "2"

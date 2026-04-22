@@ -1,18 +1,16 @@
 mod prefix;
 
-pub use prefix::{ParseError, Prefix};
-
 /// An immutable IPv4 prefix table.
-pub type Table<T> = crate::table::Table<Prefix<std::net::Ipv4Addr>, T>;
+pub type Table<T> = crate::table::Table<ipnet::Ipv4Net, T>;
 
 /// A mutable IPv4 prefix table.
-pub type TableMut<T> = crate::table::TableMut<Prefix<std::net::Ipv4Addr>, T>;
+pub type TableMut<T> = crate::table::TableMut<ipnet::Ipv4Net, T>;
 
 /// An immutable IPv4 prefix set.
-pub type Set = crate::set::Set<Prefix<std::net::Ipv4Addr>>;
+pub type Set = crate::set::Set<ipnet::Ipv4Net>;
 
 /// A mutable IPv4 prefix set.
-pub type SetMut = crate::set::SetMut<Prefix<std::net::Ipv4Addr>>;
+pub type SetMut = crate::set::SetMut<ipnet::Ipv4Net>;
 
 /// Defines minimum requirements of an ipv4 address for this crate
 ///
@@ -70,15 +68,135 @@ pub trait Address:
     fn octets(&self) -> [u8; 4];
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("prefix length exceeds maximum")]
+    InvalidLength,
+}
+
+/// Defines minimum requirements of an ipv4 prefix for this crate and provides implementations of
+/// new methods.
+///
+/// A prefix -- otherwise commonly referred to as a subnet, network, or CIDR -- combines an address
+/// with a prefix length to create a set of IP addresses which can be trivially matched in software
+/// or hardware with simple bitwise integer operations. Once matched, the addresses belonging to
+/// the set can be handled in a common way. This is basis for forwarding packets on the internet.
+///
+/// The Rust standard library does not provide an implementation. However, [`ipnet::Ipv4Net`]
+/// appears to have some popularity in other network related crates. Therefore, an implementation
+/// of this trait is provided for it and it is used in a basic set of integration tests. Many of
+/// the required and provided methods are similar to ones it provides but the semantics were
+/// different enough from what I wanted that I reimplemented them with trivial wrappers.
+pub trait Prefix:
+    Copy
+    + Clone
+    + PartialEq
+    + Eq
+    + PartialOrd
+    + Ord
+    + std::hash::Hash
+    + std::fmt::Debug
+    + std::fmt::Display
+    + std::str::FromStr
+    + Sized
+{
+    /// the type of IP address associated with this prefix
+    type Address: Address;
+
+    /// returns the address part of the Prefix, including host bits
+    ///
+    /// # Example
+    /// ```
+    /// # use addrs::ipv4::Prefix;
+    /// let prefix = "1.2.3.4/24".parse::<ipnet::Ipv4Net>().unwrap();
+    /// assert_eq!("1.2.3.4", prefix.address().to_string());
+    /// ```
+    fn address(&self) -> Self::Address;
+
+    /// returns the prefix length which is the number of leading 1s in the netmask
+    ///
+    /// # Example
+    /// ```
+    /// # use addrs::ipv4::Prefix;
+    /// let prefix = "1.2.3.4/23".parse::<ipnet::Ipv4Net>().unwrap();
+    /// assert_eq!(23, prefix.length());
+    /// ```
+    fn length(&self) -> u8;
+
+    /// returns a new Prefix without checking length for when I know what I'm doing
+    unsafe fn unsafe_new(ip: Self::Address, length: u8) -> Self;
+
+    /// returns the prefix for the given address combined with the given prefix length. If the
+    /// length is greater than 32 then [`Error::InvalidLength`] is returned.
+    ///
+    /// # Example
+    /// ```
+    /// # use addrs::ipv4::Prefix;
+    /// # use std::net::Ipv4Addr;
+    /// let ip = Ipv4Addr::new(1,2,3,4);
+    /// let prefix: ipnet::Ipv4Net = Prefix::from_address_length(ip, 25).unwrap();
+    /// assert_eq!("1.2.3.4/25", prefix.to_string());
+    /// ```
+    fn from_address_length(ip: Self::Address, length: u8) -> std::result::Result<Self, Error> {
+        if length <= Self::Address::BITS {
+            Ok(unsafe { Self::unsafe_new(ip, length) })
+        } else {
+            Err(Error::InvalidLength)
+        }
+    }
+
+    /// returns a new Address with `1s` in the first `length` bits and then `0s` representing the
+    /// network mask for this prefix
+    ///
+    /// # Example
+    /// ```
+    /// # use addrs::ipv4::Prefix;
+    /// let prefix = "1.2.3.4/26".parse::<ipnet::Ipv4Net>().unwrap();
+    /// assert_eq!("255.255.255.192", prefix.mask().to_string());
+    /// ```
+    fn mask(&self) -> Self::Address {
+        match self.length() {
+            0 => 0u32.into(),
+            s => (u32::MAX << (Self::Address::BITS - s) as u32).into(),
+        }
+    }
+
+    /// returns two prefixes that partition this prefix into two equal halves. If the prefix is a
+    /// host route (/32), then None is returned.
+    ///
+    /// # Example
+    /// ```
+    /// # use addrs::ipv4::Prefix;
+    /// let prefix: ipnet::Ipv4Net = "1.2.3.0/24".parse().unwrap();
+    /// let (a, b) = prefix.halves().unwrap();
+    /// assert_eq!("1.2.3.0/25", a.to_string());
+    /// assert_eq!("1.2.3.128/25", b.to_string());
+    /// ```
+    fn halves(&self) -> Option<(Self, Self)> {
+        let length = self.length();
+        if length < Self::Address::BITS {
+            let left: u32 = self.address().into();
+            let right = left | (0x80000000u32 >> length);
+            Some(unsafe {
+                (
+                    Self::unsafe_new(left.into(), length + 1),
+                    Self::unsafe_new(right.into(), length + 1),
+                )
+            })
+        } else {
+            None
+        }
+    }
+}
+
 use std::hash::Hash;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::CountPrefixesError;
-    use std::net::Ipv4Addr;
 
-    fn p(s: &str) -> Prefix<Ipv4Addr> {
+    fn p(s: &str) -> ipnet::Ipv4Net {
         s.parse().unwrap()
     }
 
@@ -172,7 +290,7 @@ mod tests {
         t.insert(p("10.0.0.0/16"), 2).unwrap();
         t.insert(p("192.168.0.0/16"), 3).unwrap();
 
-        let mut visited: Vec<Prefix<Ipv4Addr>> = Vec::new();
+        let mut visited: Vec<ipnet::Ipv4Net> = Vec::new();
         t.walk(|prefix, _| visited.push(prefix));
 
         assert_eq!(
