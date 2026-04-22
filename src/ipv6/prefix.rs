@@ -70,20 +70,6 @@ impl<A: Address> Prefix<A> {
         mask_for_length(self.length)
     }
 
-    pub fn network(self) -> Prefix<A> {
-        Prefix {
-            addr: self.addr & mask_for_length(self.length),
-            length: self.length,
-        }
-    }
-
-    pub fn broadcast(self) -> Prefix<A> {
-        Prefix {
-            addr: self.addr | !mask_for_length::<A>(self.length),
-            length: self.length,
-        }
-    }
-
     /// Returns the number of prefixes of `target_length` contained in this prefix.
     ///
     /// Returns `Err(LengthExceedsMax)` if `target_length > 128`.
