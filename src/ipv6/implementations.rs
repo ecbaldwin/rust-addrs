@@ -1,3 +1,5 @@
+use crate::ipv6::Range;
+
 impl crate::ipv6::Address for std::net::Ipv6Addr {
     const BITS: u8 = 128;
 
@@ -19,5 +21,17 @@ impl crate::ipv6::Prefix for ipnet::Ipv6Net {
 
     unsafe fn unsafe_new(ip: Self::Address, length: u8) -> Self {
         Self::new(ip, length).unwrap_unchecked()
+    }
+}
+
+impl Range for std::ops::RangeInclusive<std::net::Ipv6Addr> {
+    type Address = std::net::Ipv6Addr;
+
+    fn first(&self) -> Self::Address {
+        *self.start()
+    }
+
+    fn last(&self) -> Self::Address {
+        *self.end()
     }
 }

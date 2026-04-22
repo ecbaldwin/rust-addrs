@@ -117,6 +117,47 @@ pub trait Prefix:
     }
 }
 
+/// A contiguous range of IPv6 addresses with a well-defined first and last address.
+///
+/// Implemented for [`std::net::Ipv6Addr`] (a single address), [`ipnet::Ipv6Net`] (a prefix), and
+/// [`std::ops::RangeInclusive<std::net::Ipv6Addr>`] (an arbitrary inclusive range).
+pub trait Range {
+    /// The type of IPv6 address bounding this range.
+    type Address: Address;
+
+    /// Returns the first address in the range.
+    ///
+    /// # Example
+    /// ```
+    /// # use addrs::ipv6::Range;
+    /// let prefix = "2001:db8:cafe::1/48".parse::<ipnet::Ipv6Net>().unwrap();
+    /// assert_eq!("2001:db8:cafe::", prefix.first().to_string());
+    /// ```
+    fn first(&self) -> Self::Address;
+
+    /// Returns the last address in the range.
+    ///
+    /// # Example
+    /// ```
+    /// # use addrs::ipv6::Range;
+    /// let prefix = "2001:db8:cafe::1/48".parse::<ipnet::Ipv6Net>().unwrap();
+    /// assert_eq!("2001:db8:cafe:ffff:ffff:ffff:ffff:ffff", prefix.last().to_string());
+    /// ```
+    fn last(&self) -> Self::Address;
+}
+
+impl<P: Prefix> Range for P {
+    type Address = P::Address;
+
+    fn first(&self) -> P::Address {
+        self.address() & self.mask()
+    }
+
+    fn last(&self) -> P::Address {
+        self.address() | !self.mask()
+    }
+}
+
 /// implements traits for external types
 pub mod implementations;
 

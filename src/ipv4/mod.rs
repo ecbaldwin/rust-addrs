@@ -189,6 +189,47 @@ pub trait Prefix:
     }
 }
 
+/// A contiguous range of IPv4 addresses with a well-defined first and last address.
+///
+/// Implemented for [`std::net::Ipv4Addr`] (a single address), [`ipnet::Ipv4Net`] (a prefix), and
+/// [`std::ops::RangeInclusive<std::net::Ipv4Addr>`] (an arbitrary inclusive range).
+pub trait Range {
+    /// The type of IPv4 address bounding this range.
+    type Address: Address;
+
+    /// Returns the first address in the range.
+    ///
+    /// # Example
+    /// ```
+    /// # use addrs::ipv4::Range;
+    /// let prefix = "1.2.3.4/24".parse::<ipnet::Ipv4Net>().unwrap();
+    /// assert_eq!("1.2.3.0", prefix.first().to_string());
+    /// ```
+    fn first(&self) -> Self::Address;
+
+    /// Returns the last address in the range.
+    ///
+    /// # Example
+    /// ```
+    /// # use addrs::ipv4::Range;
+    /// let prefix = "1.2.3.4/24".parse::<ipnet::Ipv4Net>().unwrap();
+    /// assert_eq!("1.2.3.255", prefix.last().to_string());
+    /// ```
+    fn last(&self) -> Self::Address;
+}
+
+impl<P: Prefix> Range for P {
+    type Address = P::Address;
+
+    fn first(&self) -> P::Address {
+        self.address() & self.mask()
+    }
+
+    fn last(&self) -> P::Address {
+        self.address() | !self.mask()
+    }
+}
+
 use std::hash::Hash;
 
 #[cfg(test)]
