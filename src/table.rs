@@ -4,34 +4,34 @@
 
 use crate::trie::{Arena, ArenaInner, DeleteError, InsertError, InsertOpts, NodeIdx, PrefixKey};
 
-// ── TableMut ──────────────────────────────────────────────────────────────────
+// ── MutableTable ──────────────────────────────────────────────────────────────────
 
 /// A mutable prefix table mapping `K` → `T`.
 ///
 /// Mutations are copy-on-write: unchanged subtrees are shared between snapshots.
-pub struct TableMut<K: PrefixKey, T: Clone> {
+pub struct MutableTable<K: PrefixKey, T: Clone> {
     pub(crate) arena: Arena<K, T>,
     pub(crate) root: Option<NodeIdx>,
 }
 
-impl<K: PrefixKey, T: Clone + PartialEq> TableMut<K, T> {
+impl<K: PrefixKey, T: Clone + PartialEq> MutableTable<K, T> {
     pub fn new() -> Self {
-        TableMut {
+        MutableTable {
             arena: Arena::new(Box::new(|a: &T, b: &T| a == b)),
             root: None,
         }
     }
 }
 
-impl<K: PrefixKey, T: Clone + PartialEq + Default> Default for TableMut<K, T> {
+impl<K: PrefixKey, T: Clone + PartialEq + Default> Default for MutableTable<K, T> {
     fn default() -> Self {
-        TableMut::new()
+        MutableTable::new()
     }
 }
 
-impl<K: PrefixKey, T: Clone> TableMut<K, T> {
+impl<K: PrefixKey, T: Clone> MutableTable<K, T> {
     pub fn with_comparator(eq: impl Fn(&T, &T) -> bool + 'static) -> Self {
-        TableMut {
+        MutableTable {
             arena: Arena::new(Box::new(eq)),
             root: None,
         }
@@ -151,7 +151,7 @@ impl<K: PrefixKey, T: Clone> TableMut<K, T> {
         }
     }
 
-    /// Consume this `TableMut`, returning an immutable `Table`.
+    /// Consume this `MutableTable`, returning an immutable `Table`.
     pub fn build(self) -> Table<K, T> {
         Table {
             arena: self.arena,
@@ -159,9 +159,9 @@ impl<K: PrefixKey, T: Clone> TableMut<K, T> {
         }
     }
 
-    /// Create a `TableMut` seeded from a `Table`. Shares the arena.
+    /// Create a `MutableTable` seeded from a `Table`. Shares the arena.
     pub fn from_table(t: &Table<K, T>) -> Self {
-        TableMut {
+        MutableTable {
             arena: t.arena.clone_handle(),
             root: t.root,
         }
@@ -234,8 +234,8 @@ impl<K: PrefixKey, T: Clone> Table<K, T> {
         });
     }
 
-    pub fn table_mut(&self) -> TableMut<K, T> {
-        TableMut::from_table(self)
+    pub fn table_mut(&self) -> MutableTable<K, T> {
+        MutableTable::from_table(self)
     }
 
     #[cfg(test)]

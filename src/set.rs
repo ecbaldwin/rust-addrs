@@ -4,21 +4,21 @@
 
 use crate::trie::{Arena, ArenaInner, NodeIdx, PrefixKey};
 
-// ── SetMut ────────────────────────────────────────────────────────────────────
+// ── MutableSet ────────────────────────────────────────────────────────────────────
 
 /// A mutable prefix set.
 ///
 /// Stores the minimal set of maximal disjoint prefixes that covers the same
 /// addresses as the logical set (the "flat" invariant).
-pub struct SetMut<K: PrefixKey> {
+pub struct MutableSet<K: PrefixKey> {
     pub(crate) arena: Arena<K, ()>,
     pub(crate) root: Option<NodeIdx>,
 }
 
-impl<K: PrefixKey> SetMut<K> {
-    /// Creates a new empty `SetMut`.
+impl<K: PrefixKey> MutableSet<K> {
+    /// Creates a new empty `MutableSet`.
     pub fn new() -> Self {
-        SetMut {
+        MutableSet {
             arena: Arena::new(Box::new(|_, _| true)),
             root: None,
         }
@@ -40,9 +40,9 @@ impl<K: PrefixKey> SetMut<K> {
         }
     }
 
-    /// Create a `SetMut` seeded from a `Set`.
+    /// Create a `MutableSet` seeded from a `Set`.
     pub fn from_set(s: &Set<K>) -> Self {
-        SetMut {
+        MutableSet {
             arena: s.arena.clone_handle(),
             root: s.root,
         }
@@ -137,7 +137,7 @@ impl<K: PrefixKey> SetMut<K> {
     }
 
     /// Returns true if this set and `other` cover exactly the same addresses.
-    pub fn equal(&self, other: &SetMut<K>) -> bool {
+    pub fn equal(&self, other: &MutableSet<K>) -> bool {
         self.set().equal(&other.set())
     }
 
@@ -168,7 +168,7 @@ impl<K: PrefixKey> SetMut<K> {
     }
 }
 
-impl<K: PrefixKey> Default for SetMut<K> {
+impl<K: PrefixKey> Default for MutableSet<K> {
     fn default() -> Self {
         Self::new()
     }
@@ -193,7 +193,7 @@ impl<K: PrefixKey> Set<K> {
 
     /// Creates a set containing exactly one prefix.
     pub fn from_prefix(key: K) -> Self {
-        let mut s = SetMut::new();
+        let mut s = MutableSet::new();
         s.insert_prefix(key);
         s.set()
     }
@@ -203,13 +203,13 @@ impl<K: PrefixKey> Set<K> {
     }
 
     /// Creates a mutable copy of this set, sharing the arena.
-    pub fn set_mut(&self) -> SetMut<K> {
-        SetMut::from_set(self)
+    pub fn set_mut(&self) -> MutableSet<K> {
+        MutableSet::from_set(self)
     }
 
     /// Build a new set by applying `builder` to a mutable clone of this set.
     /// If `builder` returns `false`, the original set is returned unchanged.
-    pub fn build(&self, builder: impl FnOnce(&mut SetMut<K>) -> bool) -> Self {
+    pub fn build(&self, builder: impl FnOnce(&mut MutableSet<K>) -> bool) -> Self {
         let mut s = self.set_mut();
         if builder(&mut s) {
             s.set()
