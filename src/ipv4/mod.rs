@@ -99,10 +99,8 @@ pub trait Prefix:
     + std::fmt::Display
     + std::str::FromStr
     + Sized
+    + Range
 {
-    /// the type of IP address associated with this prefix
-    type Address: Address;
-
     /// returns the address part of the Prefix, including host bits
     ///
     /// # Example
@@ -111,7 +109,7 @@ pub trait Prefix:
     /// let prefix = "1.2.3.4/24".parse::<ipnet::Ipv4Net>().unwrap();
     /// assert_eq!("1.2.3.4", prefix.address().to_string());
     /// ```
-    fn address(&self) -> Self::Address;
+    fn address(&self) -> <Self as Set>::Address;
 
     /// returns the prefix length which is the number of leading 1s in the netmask
     ///
@@ -127,8 +125,8 @@ pub trait Prefix:
     ///
     /// # Safety
     ///
-    /// `length` must be ≤ `Self::Address::BITS`. Passing a larger value is undefined behavior.
-    unsafe fn unsafe_new(ip: Self::Address, length: u8) -> Self;
+    /// `length` must be ≤ `<Self as Set>::Address::BITS`. Passing a larger value is undefined behavior.
+    unsafe fn unsafe_new(ip: <Self as Set>::Address, length: u8) -> Self;
 
     /// returns the prefix for the given address combined with the given prefix length. If the
     /// length is greater than 32 then [`Error::InvalidLength`] is returned.
@@ -141,8 +139,8 @@ pub trait Prefix:
     /// let prefix: ipnet::Ipv4Net = Prefix::from_address_length(ip, 25).unwrap();
     /// assert_eq!("1.2.3.4/25", prefix.to_string());
     /// ```
-    fn from_address_length(ip: Self::Address, length: u8) -> std::result::Result<Self, Error> {
-        if length <= Self::Address::BITS {
+    fn from_address_length(ip: <Self as Set>::Address, length: u8) -> std::result::Result<Self, Error> {
+        if length <= <Self as Set>::Address::BITS {
             Ok(unsafe { Self::unsafe_new(ip, length) })
         } else {
             Err(Error::InvalidLength)
@@ -158,10 +156,10 @@ pub trait Prefix:
     /// let prefix = "1.2.3.4/26".parse::<ipnet::Ipv4Net>().unwrap();
     /// assert_eq!("255.255.255.192", prefix.mask().to_string());
     /// ```
-    fn mask(&self) -> Self::Address {
+    fn mask(&self) -> <Self as Set>::Address {
         match self.length() {
             0 => 0u32.into(),
-            s => (u32::MAX << (Self::Address::BITS - s) as u32).into(),
+            s => (u32::MAX << (<Self as Set>::Address::BITS - s) as u32).into(),
         }
     }
 
@@ -178,7 +176,7 @@ pub trait Prefix:
     /// ```
     fn halves(&self) -> Option<(Self, Self)> {
         let length = self.length();
-        if length < Self::Address::BITS {
+        if length < <Self as Set>::Address::BITS {
             let left: u32 = self.address().into();
             let right = left | (0x80000000u32 >> length);
             Some(unsafe {
@@ -197,10 +195,7 @@ pub trait Prefix:
 ///
 /// Implemented for [`std::net::Ipv4Addr`] (a single address), [`ipnet::Ipv4Net`] (a prefix), and
 /// [`std::ops::RangeInclusive<std::net::Ipv4Addr>`] (an arbitrary inclusive range).
-pub trait Range {
-    /// The type of IPv4 address bounding this range.
-    type Address: Address;
-
+pub trait Range: Set {
     /// Returns the first address in the range.
     ///
     /// # Example
@@ -209,7 +204,7 @@ pub trait Range {
     /// let prefix = "1.2.3.4/24".parse::<ipnet::Ipv4Net>().unwrap();
     /// assert_eq!("1.2.3.0", prefix.first().to_string());
     /// ```
-    fn first(&self) -> Self::Address;
+    fn first(&self) -> <Self as Set>::Address;
 
     /// Returns the last address in the range.
     ///
@@ -219,19 +214,16 @@ pub trait Range {
     /// let prefix = "1.2.3.4/24".parse::<ipnet::Ipv4Net>().unwrap();
     /// assert_eq!("1.2.3.255", prefix.last().to_string());
     /// ```
-    fn last(&self) -> Self::Address;
+    fn last(&self) -> <Self as Set>::Address;
 }
 
-impl<P: Prefix> Range for P {
-    type Address = P::Address;
+/// An arbitrary set of IPv4 addresses
+pub trait Set {
+    /// The type of IPv4 address bounding this range.
+    type Address: Address;
 
-    fn first(&self) -> P::Address {
-        self.address() & self.mask()
-    }
-
-    fn last(&self) -> P::Address {
-        self.address() | !self.mask()
-    }
+    /// Returns true if the set comtains no addresses
+    fn is_empty(&self) -> bool;
 }
 
 use std::hash::Hash;

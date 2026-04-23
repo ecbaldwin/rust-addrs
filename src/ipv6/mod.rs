@@ -69,12 +69,10 @@ pub trait Prefix:
     + std::fmt::Display
     + std::str::FromStr
     + Sized
+    + Range
 {
-    /// The type of IP address associated with this prefix.
-    type Address: Address;
-
     /// Returns the address part of the prefix, including host bits.
-    fn address(&self) -> Self::Address;
+    fn address(&self) -> <Self as Set>::Address;
 
     /// Returns the prefix length.
     fn length(&self) -> u8;
@@ -83,12 +81,12 @@ pub trait Prefix:
     ///
     /// # Safety
     ///
-    /// `length` must be ≤ `Self::Address::BITS`. Passing a larger value is undefined behavior.
-    unsafe fn unsafe_new(ip: Self::Address, length: u8) -> Self;
+    /// `length` must be ≤ `<Self as Set>::Address::BITS`. Passing a larger value is undefined behavior.
+    unsafe fn unsafe_new(ip: <Self as Set>::Address, length: u8) -> Self;
 
     /// Returns the prefix for the given address and length.
-    fn from_address_length(ip: Self::Address, length: u8) -> std::result::Result<Self, Error> {
-        if length <= Self::Address::BITS {
+    fn from_address_length(ip: <Self as Set>::Address, length: u8) -> std::result::Result<Self, Error> {
+        if length <= <Self as Set>::Address::BITS {
             Ok(unsafe { Self::unsafe_new(ip, length) })
         } else {
             Err(Error::InvalidLength)
@@ -96,17 +94,17 @@ pub trait Prefix:
     }
 
     /// Returns the network mask for this prefix.
-    fn mask(&self) -> Self::Address {
+    fn mask(&self) -> <Self as Set>::Address {
         match self.length() {
             0 => 0u128.into(),
-            s => (u128::MAX << (Self::Address::BITS - s) as u32).into(),
+            s => (u128::MAX << (<Self as Set>::Address::BITS - s) as u32).into(),
         }
     }
 
     /// Returns two prefixes that partition this prefix into equal halves, or `None` for a /128.
     fn halves(&self) -> Option<(Self, Self)> {
         let length = self.length();
-        if length < Self::Address::BITS {
+        if length < <Self as Set>::Address::BITS {
             let left: u128 = self.address().into();
             let right = left | (0x80000000_00000000_00000000_00000000u128 >> length);
             Some(unsafe {
@@ -125,10 +123,7 @@ pub trait Prefix:
 ///
 /// Implemented for [`std::net::Ipv6Addr`] (a single address), [`ipnet::Ipv6Net`] (a prefix), and
 /// [`std::ops::RangeInclusive<std::net::Ipv6Addr>`] (an arbitrary inclusive range).
-pub trait Range {
-    /// The type of IPv6 address bounding this range.
-    type Address: Address;
-
+pub trait Range: Set {
     /// Returns the first address in the range.
     ///
     /// # Example
@@ -137,7 +132,7 @@ pub trait Range {
     /// let prefix = "2001:db8:cafe::1/48".parse::<ipnet::Ipv6Net>().unwrap();
     /// assert_eq!("2001:db8:cafe::", prefix.first().to_string());
     /// ```
-    fn first(&self) -> Self::Address;
+    fn first(&self) -> <Self as Set>::Address;
 
     /// Returns the last address in the range.
     ///
@@ -147,19 +142,16 @@ pub trait Range {
     /// let prefix = "2001:db8:cafe::1/48".parse::<ipnet::Ipv6Net>().unwrap();
     /// assert_eq!("2001:db8:cafe:ffff:ffff:ffff:ffff:ffff", prefix.last().to_string());
     /// ```
-    fn last(&self) -> Self::Address;
+    fn last(&self) -> <Self as Set>::Address;
 }
 
-impl<P: Prefix> Range for P {
-    type Address = P::Address;
+/// An arbitrary set of IPv6 addresses.
+pub trait Set {
+    /// The type of IPv6 address in this set.
+    type Address: Address;
 
-    fn first(&self) -> P::Address {
-        self.address() & self.mask()
-    }
-
-    fn last(&self) -> P::Address {
-        self.address() | !self.mask()
-    }
+    /// Returns true if the set contains no addresses.
+    fn is_empty(&self) -> bool;
 }
 
 /// implements traits for external types
