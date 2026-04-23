@@ -80,6 +80,10 @@ pub trait Prefix:
     fn length(&self) -> u8;
 
     /// Returns a new prefix without checking length.
+    ///
+    /// # Safety
+    ///
+    /// `length` must be ≤ `Self::Address::BITS`. Passing a larger value is undefined behavior.
     unsafe fn unsafe_new(ip: Self::Address, length: u8) -> Self;
 
     /// Returns the prefix for the given address and length.
